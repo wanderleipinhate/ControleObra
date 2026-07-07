@@ -218,6 +218,22 @@ export default function App() {
   const activeUsers = users.filter((entry) => entry.active).length || dashboard?.metrics.totalUsers || 0;
   const mostRecentUpdate = dashboard?.recentUpdates[0] ?? null;
 
+  function showSuccess(nextMessage: string) {
+    setError(null);
+    setMessage(nextMessage);
+  }
+
+  function showError(nextError: string) {
+    setMessage(null);
+    setError(nextError);
+  }
+
+  function closeWorkModal() {
+    setShowWorkModal(false);
+    setEditingWorkId(null);
+    setWorkForm(emptyWorkForm);
+  }
+
   async function loadSession(currentToken: string, preferredWorkId?: string | null) {
     const [{ user: currentUser }, dashboardData, worksData] = await Promise.all([
       api.me(currentToken),
@@ -229,7 +245,11 @@ export default function App() {
     setDashboard(dashboardData);
     setWorks(worksData.works);
 
-    const nextWorkId = preferredWorkId ?? selectedWorkId ?? worksData.works[0]?.id ?? null;
+    const candidateWorkIds = [preferredWorkId, selectedWorkId, worksData.works[0]?.id].filter(
+      (value): value is string => Boolean(value),
+    );
+    const nextWorkId =
+      candidateWorkIds.find((workId) => worksData.works.some((work) => work.id === workId)) ?? null;
     setSelectedWorkId(nextWorkId);
 
     if (nextWorkId) {
@@ -262,7 +282,7 @@ export default function App() {
     } catch (refreshError) {
       const nextError =
         refreshError instanceof Error ? refreshError.message : "Não foi possível carregar os dados.";
-      setError(nextError);
+      showError(nextError);
       if (nextError.toLowerCase().includes("sessao") || nextError.toLowerCase().includes("token")) {
         handleLogout();
       }
@@ -283,7 +303,7 @@ export default function App() {
       setSelectedWork(details.work);
       setSelectedUpdates(details.updates);
     } catch (detailsError) {
-      setError(detailsError instanceof Error ? detailsError.message : "Falha ao abrir a obra.");
+      showError(detailsError instanceof Error ? detailsError.message : "Falha ao abrir a obra.");
     }
   }
 
@@ -312,6 +332,30 @@ export default function App() {
     refreshEverything(token);
   }, [token]);
 
+  useEffect(() => {
+    if (!message) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setMessage(null);
+    }, 4500);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [message]);
+
+  useEffect(() => {
+    if (!error) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setError(null);
+    }, 6000);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [error]);
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
@@ -321,10 +365,10 @@ export default function App() {
       const response = await api.login(loginForm.username, loginForm.password);
       localStorage.setItem(TOKEN_KEY, response.token);
       setToken(response.token);
-      setMessage(`Bem-vindo, ${response.user.name}.`);
+      showSuccess(`Bem-vindo, ${response.user.name}.`);
       setLoginForm({ username: "", password: "" });
     } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : "Não foi possível fazer login.");
+      showError(loginError instanceof Error ? loginError.message : "Não foi possível fazer login.");
       setLoading(false);
     }
   }
@@ -373,19 +417,18 @@ export default function App() {
 
     try {
       if (editingWorkId) {
-        await api.updateWork(token, editingWorkId, workForm);
-        setMessage("Obra atualizada com sucesso.");
-        await refreshEverything(token, editingWorkId);
+        const updated = await api.updateWork(token, editingWorkId, workForm);
+        closeWorkModal();
+        showSuccess("Obra atualizada com sucesso.");
+        await refreshEverything(token, updated.work.id);
       } else {
         const created = await api.createWork(token, workForm);
-        setMessage("Obra cadastrada com sucesso.");
+        closeWorkModal();
+        showSuccess("Obra cadastrada com sucesso.");
         await refreshEverything(token, created.work.id);
       }
-
-      setShowWorkModal(false);
-      setWorkForm(emptyWorkForm);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Não foi possível salvar a obra.");
+      showError(submitError instanceof Error ? submitError.message : "Não foi possível salvar a obra.");
     }
   }
 
@@ -404,11 +447,11 @@ export default function App() {
 
     try {
       await api.deleteWork(token, selectedWork.id);
-      setMessage("Obra apagada com sucesso.");
+      showSuccess("Obra apagada com sucesso.");
       const nextSelectedWorkId = works.find((work) => work.id !== selectedWork.id)?.id ?? null;
       await refreshEverything(token, nextSelectedWorkId);
     } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível apagar a obra.");
+      showError(deleteError instanceof Error ? deleteError.message : "Não foi possível apagar a obra.");
     }
   }
 
@@ -430,10 +473,12 @@ export default function App() {
         photos: [...current.photos, ...converted],
       }));
       if (selectedFiles.length > remainingSlots) {
-        setMessage("Somente as primeiras 6 fotos foram adicionadas nesta atualização.");
+        showSuccess("Somente as primeiras 6 fotos foram adicionadas nesta atualização.");
       }
     } catch (photoError) {
-      setError(photoError instanceof Error ? photoError.message : "Não foi possível preparar as fotos.");
+      showError(
+        photoError instanceof Error ? photoError.message : "Não foi possível preparar as fotos.",
+      );
     } finally {
       setUploadingPhotos(false);
       event.target.value = "";
@@ -462,10 +507,10 @@ export default function App() {
         ...emptyUpdateForm,
         progress: selectedWork?.progress ?? 0,
       });
-      setMessage("Atualização registrada com sucesso.");
+      showSuccess("Atualização registrada com sucesso.");
       await refreshEverything(token, selectedWorkId);
     } catch (submitError) {
-      setError(
+      showError(
         submitError instanceof Error ? submitError.message : "Não foi possível registrar a atualização.",
       );
     }
@@ -483,11 +528,11 @@ export default function App() {
       await api.createUser(token, userForm);
       setShowUserModal(false);
       setUserForm(emptyUserForm);
-      setMessage("Usuário criado com sucesso.");
+      showSuccess("Usuário criado com sucesso.");
       const usersResponse = await api.users(token);
       setUsers(usersResponse.users);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Não foi possível criar o usuário.");
+      showError(submitError instanceof Error ? submitError.message : "Não foi possível criar o usuário.");
     }
   }
 
@@ -500,11 +545,13 @@ export default function App() {
       await api.patchUser(token, userToToggle.id, { active: !userToToggle.active });
       const usersResponse = await api.users(token);
       setUsers(usersResponse.users);
-      setMessage(
+      showSuccess(
         `${userToToggle.name} ${userToToggle.active ? "desativado" : "reativado"} com sucesso.`,
       );
     } catch (toggleError) {
-      setError(toggleError instanceof Error ? toggleError.message : "Não foi possível atualizar o usuário.");
+      showError(
+        toggleError instanceof Error ? toggleError.message : "Não foi possível atualizar o usuário.",
+      );
     }
   }
 
@@ -531,10 +578,10 @@ export default function App() {
       setShowEditUserModal(false);
       setEditingUser(null);
       setEditUserForm(emptyEditUserForm);
-      setMessage("Usuário atualizado com sucesso.");
+      showSuccess("Usuário atualizado com sucesso.");
       await refreshEverything(token, selectedWorkId);
     } catch (submitError) {
-      setError(
+      showError(
         submitError instanceof Error ? submitError.message : "Não foi possível atualizar o usuário.",
       );
     }
@@ -553,7 +600,7 @@ export default function App() {
     }
 
     if (passwordResetForm.password !== passwordResetForm.confirmPassword) {
-      setError("A confirmação da nova senha não confere.");
+      showError("A confirmação da nova senha não confere.");
       return;
     }
 
@@ -562,9 +609,11 @@ export default function App() {
       setShowPasswordModal(false);
       setPasswordResetUser(null);
       setPasswordResetForm(emptyPasswordResetForm);
-      setMessage(`Senha de ${passwordResetUser.name} redefinida com sucesso.`);
+      showSuccess(`Senha de ${passwordResetUser.name} redefinida com sucesso.`);
     } catch (resetError) {
-      setError(resetError instanceof Error ? resetError.message : "Não foi possível redefinir a senha.");
+      showError(
+        resetError instanceof Error ? resetError.message : "Não foi possível redefinir a senha.",
+      );
     }
   }
 
@@ -585,9 +634,9 @@ export default function App() {
       await api.deleteUser(token, targetUser.id);
       const usersResponse = await api.users(token);
       setUsers(usersResponse.users);
-      setMessage("Usuário excluído com sucesso. O histórico foi preservado.");
+      showSuccess("Usuário excluído com sucesso. O histórico foi preservado.");
     } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o usuário.");
+      showError(deleteError instanceof Error ? deleteError.message : "Não foi possível excluir o usuário.");
     }
   }
 
@@ -780,8 +829,22 @@ export default function App() {
           </div>
         </header>
 
-        {message ? <div className="feedback success">{message}</div> : null}
-        {error ? <div className="feedback error">{error}</div> : null}
+        {message ? (
+          <div className="feedback success" role="status">
+            <span>{message}</span>
+            <button aria-label="Fechar notificação" className="feedback-close" onClick={() => setMessage(null)}>
+              x
+            </button>
+          </div>
+        ) : null}
+        {error ? (
+          <div className="feedback error" role="alert">
+            <span>{error}</span>
+            <button aria-label="Fechar notificação" className="feedback-close" onClick={() => setError(null)}>
+              x
+            </button>
+          </div>
+        ) : null}
         {loading ? <div className="panel glass">Carregando dados...</div> : null}
 
         {!loading && screen === "dashboard" && dashboard ? (
@@ -1102,7 +1165,7 @@ export default function App() {
       </main>
 
       {showWorkModal ? (
-        <Modal title={editingWorkId ? "Editar obra" : "Nova obra"} onClose={() => setShowWorkModal(false)}>
+        <Modal title={editingWorkId ? "Editar obra" : "Nova obra"} onClose={closeWorkModal}>
           <form className="modal-form" onSubmit={handleSubmitWork}>
             <div className="form-grid">
               <Field label="Código">
@@ -1233,7 +1296,7 @@ export default function App() {
               </Field>
             </div>
             <div className="modal-actions">
-              <button className="ghost-button" type="button" onClick={() => setShowWorkModal(false)}>
+              <button className="ghost-button" type="button" onClick={closeWorkModal}>
                 Cancelar
               </button>
               <button className="primary-button" type="submit">
